@@ -1,5 +1,5 @@
 # Name
-ngx_http_unbrotli_filter_module is a filter that decompresses responses with “Content-Encoding: brotli” for clients that do not support “brotli” encoding method. The module will be useful when it is desirable to store data compressed to save space and reduce I/O costs.
+ngx_http_unbrotli_filter_module is a filter that decompresses responses with “Content-Encoding: br” for clients that do not support “brotli” encoding method. The module will be useful when it is desirable to store data compressed to save space and reduce I/O costs.
 
 # Table of Content
 
@@ -80,3 +80,16 @@ Sets the number and size of buffers used to decompress a response. By default, t
 [clyfish](https://github.com/clyfish)
 
 This module is forked from [ngx_unbrotli](https://github.com/clyfish/ngx_unbrotli)
+
+
+# Compatibility
+
+Decompression respects the core `gzip_http_version`, `gzip_proxied`, and `gzip_disable` settings when determining whether to preserve an accepted encoding. `unbrotli_force on` bypasses that client check.
+
+Responses with `Cache-Control: no-transform`, partial responses, and stacked content encodings are passed through. Invalid or incomplete streams terminate the response. Trailing data and concatenated Brotli streams are rejected.
+
+The filter runs before content filters such as `sub_filter` and supports both proxy buffering modes. The decoder is released when processing finishes or the request is cancelled.
+
+# Testing
+
+`util/run-tests.sh` runs the existing suite and `t/parity/` using [nginx-tests](https://github.com/nginx/nginx-tests). Tests cover slow clients, cancellation, partial responses, malformed streams, and decompression followed by content replacement and gzip compression.
