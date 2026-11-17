@@ -53,6 +53,7 @@ http {
     %%TEST_GLOBALS_HTTP%%
 
     gzip_vary on;
+    gzip_http_version 1.0;
 
     server {
         listen       127.0.0.1:8080;
@@ -209,7 +210,7 @@ is(http_content(get('/error')), $plain,
 
 $r = get('/truncated');
 like($t->read_file('error.log'),
-    qr/BrotliDecoderDecompressStream\(\) returned \d+ on response end/,
+    qr/truncated br response/,
     'truncated stream rejected');
 
 my $errors = decoder_error_count($t);
@@ -290,7 +291,7 @@ sub trailing_error_count {
     my ($test) = @_;
     my $log = $test->read_file('error.log');
 
-    return () = $log =~ /brotli stream has \d+ trailing bytes/g;
+    return () = $log =~ /trailing data in br response/g;
 }
 
 
@@ -299,7 +300,7 @@ sub response_end_error_count {
     my $log = $test->read_file('error.log');
 
     return () = $log
-        =~ /BrotliDecoderDecompressStream\(\) returned \d+ on response end/g;
+        =~ /truncated br response/g;
 }
 
 
