@@ -62,6 +62,8 @@ static ngx_int_t ngx_http_unbrotli_header_filter(ngx_http_request_t *r);
 static ngx_int_t ngx_http_unbrotli_body_filter(ngx_http_request_t *r,
     ngx_chain_t *in);
 static ngx_int_t ngx_http_unbrotli_get_buffer(ngx_http_unbrotli_ctx_t *ctx);
+static ngx_buf_t *ngx_http_unbrotli_control_buf(ngx_pool_t *pool,
+    ngx_buf_t *src);
 static ngx_int_t ngx_http_unbrotli_output(ngx_http_unbrotli_ctx_t *ctx);
 static ngx_int_t ngx_http_unbrotli_result(ngx_http_unbrotli_ctx_t *ctx,
     ngx_flag_t  more);
@@ -244,8 +246,9 @@ ngx_http_unbrotli_body_filter(ngx_http_request_t *r, ngx_chain_t *in)
 {
     off_t                     before_in, before_out;
     ngx_int_t                 rc;
+    ngx_buf_t                *b;
     ngx_uint_t                blocked;
-    ngx_chain_t              *cl;
+    ngx_chain_t              *cl, **ll;
     ngx_http_unbrotli_ctx_t  *ctx;
 
     ctx = ngx_http_get_module_ctx(r, ngx_http_unbrotli_filter_module);
@@ -257,16 +260,38 @@ ngx_http_unbrotli_body_filter(ngx_http_request_t *r, ngx_chain_t *in)
     ngx_log_debug0(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
                    "http unbrotli filter");
 
-    for (cl = in; cl; cl = cl->next) {
-        if (ngx_buf_size(cl->buf) && !ngx_buf_in_memory(cl->buf)) {
+    for (ll = &ctx->in; *ll; ll = &(*ll)->next) { /* void */ }
+
+    for ( /* void */ ; in; in = in->next) {
+        b = in->buf;
+
+        if (ngx_buf_size(b) == 0) {
+            if (!b->flush && !b->last_buf
+                && (r == r->main || !b->last_in_chain))
+            {
+                continue;
+            }
+
+            b = ngx_http_unbrotli_control_buf(r->pool, b);
+            if (b == NULL) {
+                goto failed;
+            }
+
+        } else if (!ngx_buf_in_memory(b)) {
             ngx_log_error(NGX_LOG_ALERT, r->connection->log, 0,
                           "unbrotli filter received a file buffer");
             goto failed;
         }
-    }
 
-    if (ngx_chain_add_copy(r->pool, &ctx->in, in) != NGX_OK) {
-        goto failed;
+        cl = ngx_alloc_chain_link(r->pool);
+        if (cl == NULL) {
+            goto failed;
+        }
+
+        cl->buf = b;
+        cl->next = NULL;
+        *ll = cl;
+        ll = &cl->next;
     }
 
     if (!ctx->initialized) {
@@ -453,6 +478,27 @@ ngx_http_unbrotli_get_buffer(ngx_http_unbrotli_ctx_t *ctx)
 }
 
 
+/* A tagged empty buffer can be recycled while its control flags are pending. */
+
+static ngx_buf_t *
+ngx_http_unbrotli_control_buf(ngx_pool_t *pool, ngx_buf_t *src)
+{
+    ngx_buf_t  *b;
+
+    b = ngx_calloc_buf(pool);
+    if (b == NULL) {
+        return NULL;
+    }
+
+    b->sync = 1;
+    b->flush = src->flush;
+    b->last_buf = src->last_buf;
+    b->last_in_chain = src->last_in_chain;
+
+    return b;
+}
+
+
 static ngx_int_t
 ngx_http_unbrotli_output(ngx_http_unbrotli_ctx_t *ctx)
 {
@@ -464,15 +510,24 @@ ngx_http_unbrotli_output(ngx_http_unbrotli_ctx_t *ctx)
     }
 
     if (ctx->out_buf->pos == ctx->out_buf->last) {
-        ctx->out_buf->temporary = 0;
-        ctx->out_buf->sync = 1;
+        cl->buf = ngx_http_unbrotli_control_buf(ctx->request->pool,
+                                                ctx->out_buf);
+        if (cl->buf == NULL) {
+            return NGX_ERROR;
+        }
+
+        ctx->out_buf->flush = 0;
+        ctx->out_buf->last_buf = 0;
+        ctx->out_buf->last_in_chain = 0;
+
+    } else {
+        cl->buf = ctx->out_buf;
+        ctx->out_buf = NULL;
     }
 
-    cl->buf = ctx->out_buf;
     cl->next = NULL;
     *ctx->last_out = cl;
     ctx->last_out = &cl->next;
-    ctx->out_buf = NULL;
 
     return NGX_OK;
 }
